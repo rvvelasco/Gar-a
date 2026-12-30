@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Garúa piano, guitarra y bajo</title>
+<meta name="claude:search" content="Aplicación para aprender canciones en piano, guitarra o bajo. Se sube o graba un audio, o se abre un MIDI, y se convierte en notas que caen sobre el teclado, tablatura en movimiento y partitura. Se puede mirar, tocar encima o hacer que espere la nota correcta con el micrófono. Fondo bordó oscuro, notas coral y celeste. Parecida a Synthesia o a un tutorial de piano.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#24070f">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caprasimo&family=Figtree:wght@400;600;700;800&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="home">
+  <div class="top"><h1>Garúa</h1><claude-share class="share"></claude-share></div>
+  <canvas id="rain" aria-label="Notas cayendo sobre un teclado"></canvas>
+  <div class="start">
+    <p>Traé una canción y la convierto en notas para piano, guitarra o bajo.</p>
+    <div class="two">
+      <button class="big" id="up"><svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M4 20h16"/></svg>Subir audio o MIDI</button>
+      <button class="big alt" id="rec"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>Escuchar con el micrófono</button>
+    </div>
+    <input type="file" id="file" accept="audio/*,video/mp4,video/quicktime,.mid,.midi,.mp3,.m4a,.wav,.aac,.flac" hidden>
+    <p class="msg" id="msg" role="status"></p>
+  </div>
+  <section><h2>Tus canciones</h2><ul id="list"></ul>
+    <p class="fine">Todo se procesa en tu teléfono: el audio no se sube a ningún lado. Las canciones quedan guardadas en este navegador.</p>
+    <p class="fine">Hecha con software libre: Basic Pitch de Spotify y TensorFlow.js (Apache 2.0), VexFlow (MIT) y los sonidos FluidR3 de Frank Wen (MIT).</p></section>
+</main>
+
+<div id="play" hidden>
+  <header><button class="ic" id="back" aria-label="Volver"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <div class="ttl"><b id="title"></b><span id="sub"></span></div>
+    <button class="ic" id="tune" aria-label="Micrófono y afinador" aria-pressed="false"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+    <button class="ic" id="opt" aria-label="Ajustes"><svg viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.5"/><circle cx="8" cy="17" r="2.5"/></svg></button></header>
+  <div class="bar2">
+    <div class="seg" id="inst" role="group" aria-label="Instrumento"><button data-v="piano">Piano</button><button data-v="guitar">Guitarra</button><button data-v="bass">Bajo</button></div>
+    <div class="seg" id="view" role="group" aria-label="Vista"><button data-v="notas">Notas</button><button data-v="partitura">Partitura</button></div>
+  </div>
+  <div class="stage"><canvas id="cv"></canvas><div id="score" hidden></div>
+    <div id="ear" role="img" aria-label="Afinador" hidden><span id="earn">–</span><i><b id="needle"></b></i></div>
+    <div id="toast" role="status" hidden></div></div>
+  <footer>
+    <div class="time"><span id="t0">0:00</span><div class="track"><div id="loopb" hidden></div><input type="range" id="pos" min="0" max="1000" value="0" aria-label="Posición"></div><span id="t1">0:00</span><div id="wait" hidden><span id="waitn"></span><button id="skip">Saltar</button></div></div>
+    <div class="ctl">
+      <button class="go" id="go" aria-label="Reproducir"><svg viewBox="0 0 24 24"><path id="gop" d="M7 4l13 8-13 8z"/></svg></button>
+      <div class="seg mode" id="mode" role="group" aria-label="Modo"><button data-v="ver">Mirar</button><button data-v="tocar">Tocar encima</button><button data-v="esperar">Que me espere</button></div>
+      <button class="chip" id="speed" aria-label="Velocidad">100%</button>
+      <button class="chip" id="loop" aria-label="Repetir una parte">Repetir</button>
+    </div>
+  </footer>
+</div>
+
+<dialog id="busy"><h2 id="bt">Escuchando la canción</h2><div class="prog"><i id="bp"></i></div><p id="bd"></p><button id="bx">Cancelar</button></dialog>
+<dialog id="recd"><h2>Grabando</h2><p>Poné la canción cerca del teléfono, en otro parlante. Un minuto o dos alcanza para empezar.</p><div class="lvl"><i id="rl"></i></div><b id="rt">0:00</b><div class="two"><button id="rx">Descartar</button><button id="rs" class="pri">Terminar</button></div></dialog>
+<dialog id="set"><form method="dialog"><div class="dh"><h2>Ajustes</h2><button aria-label="Cerrar">Listo</button></div></form>
+  <div class="f"><span>Dificultad</span><div class="seg" id="level"><button data-v="1">Fácil</button><button data-v="2">Media</button><button data-v="3">Completa</button></div></div>
+  <div class="f" id="fhand"><span>Manos</span><div class="seg" id="hand"><button data-v="1">Izquierda</button><button data-v="both">Las dos</button><button data-v="0">Derecha</button></div></div>
+  <div class="f" id="fstyle"><span>Guitarra</span><div class="seg" id="style"><button data-v="punteo">Punteo</button><button data-v="acordes">Acordes</button></div></div>
+  <label class="f" id="fsrc"><span>Pista del MIDI</span><select id="src"></select></label>
+  <label class="f"><span id="vsl">Volumen de la canción</span><input type="range" id="vs" min="0" max="100"></label>
+  <label class="f"><span>Volumen de las notas</span><input type="range" id="vp" min="0" max="100"></label>
+  <label class="f row1"><span>Metrónomo</span><input type="checkbox" id="metro" role="switch"></label>
+  <div class="f"><span>Nombre de las notas</span><div class="seg" id="names"><button data-v="lat">Do Re Mi</button><button data-v="abc">C D E</button><button data-v="no">Ocultar</button></div></div>
+  <h3>Pulso y compás</h3><p class="fine" id="pulse"></p>
+  <div class="btns"><button id="half">Mitad de velocidad</button><button id="dbl">Doble de velocidad</button><button id="shift">Correr el compás un tiempo</button></div>
+  <div class="f"><span>Compás</span><div class="seg" id="meter"><button data-v="4/4">4/4</button><button data-v="3/4">3/4</button><button data-v="6/8">6/8</button><button data-v="2/4">2/4</button></div></div>
+  <h3>Llevarte la partitura</h3><div class="btns" id="exp"><button id="xmid">Guardar MIDI</button><button id="xxml">Guardar MusicXML</button></div><p class="fine">El MusicXML se abre en MuseScore, que es gratis, para corregir o imprimir.</p>
+  <div id="own"><h3>Esta canción</h3><label class="f"><span>Nombre</span><input id="nm" maxlength="80" autocomplete="off"></label><div class="btns"><button id="del" class="danger">Borrar canción</button></div></div>
+</dialog>
+<dialog id="end"><h2 id="eh"></h2><p id="ep"></p><div class="two"><button id="ex">Cerrar</button><button id="er" class="pri">Otra vez</button></div></dialog>
+<script src="vendor/vexflow.js"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
