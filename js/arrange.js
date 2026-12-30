@@ -269,15 +269,27 @@ function split(at, len, bar) { // parte una duración en figuras escribibles sin
   }
   return out;
 }
+// Escribe cada pulso con la figura más simple que respete lo que se tocó: negra, corchea o semicorchea
+function tidy(beats, off, notes) {
+  const by = new Map(), at = new Map();
+  for (const n of notes) { const x = (units(beats, n.t) - off) / 4, b = Math.floor(x + .125); (by.get(b) || by.set(b, []).get(b)).push([n, x - b]); }
+  for (const [b, l] of by) {
+    const go = l.map(x => x[1]).sort((a, c) => a - c), heads = go.filter((f, i) => !i || f - go[i - 1] > .11);
+    const d = [1, 2].find(d => go.every(f => Math.abs(f - Math.round(f * d) / d) < .165) && new Set(heads.map(f => Math.round(f * d))).size === heads.length) || 4;
+    for (const [n, f] of l) at.set(n, Math.max(0, Math.round((b + Math.round(f * d) / d) * 4)));
+  }
+  return at;
+}
 export function buildSheet(song, info, part) {
   const { beats, bar } = song, off = barOffset(song), staves = part.inst === 'piano' ? 2 : 1;
   const total = Math.max(1, Math.ceil((units(beats, part.notes.reduce((m, n) => Math.max(m, n.t + Math.min(n.d, .3)), 0)) - off) / bar));
   const bars = Array.from({ length: total }, (_, i) => ({ t: unitTime(beats, off + i * bar), staff: Array.from({ length: staves }, () => []) }));
+  const at0 = song.kind === 'audio' ? tidy(beats, off, part.notes) : new Map(part.notes.map(n => [n, Math.max(0, Math.round(units(beats, n.t) - off))]));
   for (let k = 0; k < staves; k++) {
     const slots = new Map();
     for (const n of part.notes) {
       if (staves === 2 && n.hand !== k) continue;
-      const u = Math.max(0, Math.round(units(beats, n.t) - off)), l = Math.max(1, Math.round(units(beats, n.t + n.d) - off) - u);
+      const u = at0.get(n), l = Math.max(1, Math.round(units(beats, n.t + n.d) - off) - u);
       const s = slots.get(u) || { u, l: 0, notes: [] };
       if (!s.notes.some(x => x.p === n.p)) s.notes.push(n);
       s.l = Math.max(s.l, l); slots.set(u, s);

@@ -15,6 +15,7 @@
   <canvas id="rain" aria-label="Notas cayendo sobre un teclado"></canvas>
   <div class="start">
     <p>Traé una canción y la convierto en notas para piano, guitarra o bajo.</p>
+    <div class="f ask"><span>¿Qué suena en la canción?</span><div class="seg" id="what" role="group" aria-label="Qué suena en la canción"><button data-v="piano">Solo piano</button><button data-v="mix">Otros instrumentos</button></div></div>
     <div class="two">
       <button class="big" id="up"><svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M4 20h16"/></svg>Subir audio o MIDI</button>
       <button class="big alt" id="rec"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>Escuchar con el micrófono</button>
@@ -24,7 +25,7 @@
   </div>
   <section><h2>Tus canciones</h2><ul id="list"></ul>
     <p class="fine">Todo se procesa en tu teléfono: el audio no se sube a ningún lado. Las canciones quedan guardadas en este navegador.</p>
-    <p class="fine">Hecha con software libre: Basic Pitch de Spotify y TensorFlow.js (Apache 2.0), VexFlow (MIT) y los sonidos FluidR3 de Frank Wen (MIT).</p></section>
+    <p class="fine">Hecha con software libre: Transkun de Yujia Yan (MIT), ONNX Runtime (MIT), Basic Pitch de Spotify y TensorFlow.js (Apache 2.0), VexFlow (MIT) y los sonidos FluidR3 de Frank Wen (MIT).</p></section>
 </main>
 
 <div id="play" hidden>
@@ -65,7 +66,7 @@
   <div class="btns"><button id="half">Mitad de velocidad</button><button id="dbl">Doble de velocidad</button><button id="shift">Correr el compás un tiempo</button></div>
   <div class="f"><span>Compás</span><div class="seg" id="meter"><button data-v="4/4">4/4</button><button data-v="3/4">3/4</button><button data-v="6/8">6/8</button><button data-v="2/4">2/4</button></div></div>
   <h3>Llevarte la partitura</h3><div class="btns" id="exp"><button id="xmid">Guardar MIDI</button><button id="xxml">Guardar MusicXML</button></div><p class="fine">El MusicXML se abre en MuseScore, que es gratis, para corregir o imprimir.</p>
-  <div id="own"><h3>Esta canción</h3><label class="f"><span>Nombre</span><input id="nm" maxlength="80" autocomplete="off"></label><div class="btns"><button id="del" class="danger">Borrar canción</button></div></div>
+  <div id="own"><h3>Esta canción</h3><label class="f"><span>Nombre</span><input id="nm" maxlength="80" autocomplete="off"></label><div id="redo"><p class="fine">¿Las notas no coinciden? Volvé a escucharla eligiendo qué suena.</p><div class="btns"><button id="rep">Volver a escuchar: solo piano</button><button id="reb">Volver a escuchar: otros instrumentos</button></div></div><div class="btns"><button id="del" class="danger">Borrar canción</button></div></div>
 </dialog>
 <dialog id="end"><h2 id="eh"></h2><p id="ep"></p><div class="two"><button id="ex">Cerrar</button><button id="er" class="pri">Otra vez</button></div></dialog>
 <script src="vendor/vexflow.js"></script>

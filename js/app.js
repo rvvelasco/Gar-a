@@ -5,12 +5,15 @@ import { readMidi, writeMidi, writeXml } from './midi.js';
 import { audio, baseUrl, loadSound, play as ping, session, Player, Mic, hears, guess } from './audio.js';
 import { Stage } from './stage.js';
 import { Score } from './score.js';
+import { hearPiano } from './listen.js';
+import { tuning } from './fft.js';
 
 const $ = i => document.getElementById(i), fmt = s => { s = Math.max(0, Math.floor(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 const INST = { piano: 'Piano', guitar: 'Guitarra', bass: 'Bajo' };
 
 /* ---------- lo guardado ---------- */
-const prefs = Object.assign({ inst: 'piano', level: 2, style: 'punteo', names: 'lat', mode: 'ver', view: 'notas', vs: 80, vp: 70 }, (() => { try { return JSON.parse(localStorage.getItem('garua')) || {}; } catch (e) { return {}; } })());
+const prefs = Object.assign({ inst: 'piano', level: 3, what: 'piano', style: 'punteo', names: 'lat', mode: 'ver', view: 'notas', vs: 80, vp: 70 }, (() => { try { return JSON.parse(localStorage.getItem('garua')) || {}; } catch (e) { return {}; } })());
+if (!prefs.v) { prefs.v = 2; prefs.level = 3; } // antes arrancaba en Media, que esconde notas
 const savePrefs = () => { try { localStorage.setItem('garua', JSON.stringify(prefs)); } catch (e) { /* sin almacenamiento */ } };
 const mem = new Map();
 const idb = new Promise(ok => { try { const r = indexedDB.open('garua', 1); r.onupgradeneeded = () => r.result.createObjectStore('songs', { keyPath: 'id' }); r.onsuccess = () => ok(r.result); r.onerror = r.onblocked = () => ok(null); } catch (e) { ok(null); } });
@@ -157,26 +160,51 @@ document.addEventListener('drop', async e => { e.preventDefault(); const f = e.d
 const busy = (p, d) => { $('bp').style.width = p * 100 + '%'; $('bd').textContent = d; };
 const title = n => n.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').trim() || 'Sin nombre';
 
+seg('what', () => prefs.what, v => { prefs.what = v; savePrefs(); });
 async function bring(ab, name, type) {
   say(''); const id = 's' + Date.now().toString(36);
   if (new DataView(ab).byteLength > 14 && String.fromCharCode(...new Uint8Array(ab, 0, 4)) === 'MThd') {
     try { const s = { id, title: title(name), kind: 'midi', added: Date.now(), ...readMidi(ab) }; await done(s); } catch (e) { say('No pude leer ese archivo MIDI.'); } return;
   }
-  const me = job = { stop: null, off: false }; $('bt').textContent = 'Escuchando la canción'; busy(0, 'Abriendo el audio…'); $('busy').showModal();
-  try {
-    const copy = ab.slice(0), buf = await new Promise((ok, no) => { const p = audio().decodeAudioData(ab, ok, no); p?.catch?.(no); }).catch(() => { throw new Error('formato'); });
-    if (me.off) return; if (buf.duration > 720) throw new Error('larga'); if (buf.duration < 1) throw new Error('corta');
-    const oc = new OfflineAudioContext(1, Math.ceil(buf.duration * 22050), 22050), src = oc.createBufferSource(); src.buffer = buf; src.connect(oc.destination); src.start(); const x = (await oc.startRendering()).getChannelData(0), dur = buf.duration;
-    if (me.off) return; const t0 = performance.now(); busy(0, 'Preparando el oído…');
-    const notes = await transcribe(x, me, p => { const s = (performance.now() - t0) / 1000, left = s / p - s; busy(p, p < .04 ? 'Buscando notas…' : `Buscando notas: ${Math.round(p * 100)}%${left > 3 ? `, faltan unos ${Math.ceil(left / 5) * 5} segundos` : ''}`); });
-    if (me.off) return; if (notes.length < 4) throw new Error('silencio');
-    const sure = notes.filter(n => n.q >= .6), beats = A.findBeats(sure, dur), bar = A.findBar(sure, beats), shift = A.findShift(sure, beats, bar);
-    await done({ id, title: title(name), kind: 'audio', added: Date.now(), audio: copy, audioType: type || 'audio/mpeg', tracks: [{ name: 'Audio', inst: 'mix', notes }], beats, bar, meter: [bar / 4, 4], shift, duration: dur });
-  } catch (e) {
-    if (!me.off) say({ formato: 'No pude abrir ese archivo. Probá con MP3, M4A o WAV.', larga: 'Esa pista dura más de 12 minutos. Recortala y probá de nuevo.', corta: 'Ese audio es demasiado corto.', silencio: 'No encontré notas en ese audio. ¿Se escucha bien la música?' }[e.message] || 'Algo falló al buscar las notas. Cerrá otras pestañas y probá de nuevo.');
-  } finally { if (job === me) { job = null; $('busy').close(); } }
+  const s = await study(ab, prefs.what, say); if (s) await done({ id, title: title(name), kind: 'audio', added: Date.now(), audio: ab, audioType: type || 'audio/mpeg', ...s });
 }
-async function done(s) { const ok = await saveSong(s); await list(); open(s); if (!ok) toast('Este navegador no me deja guardar: la canción va a estar solo hasta que cierres la página.', 7000); else if (s.kind === 'audio') toast('Listo. Si suena recargado, bajá la dificultad en Ajustes.'); }
+const FAIL = { formato: 'No pude abrir ese archivo. Probá con MP3, M4A o WAV.', larga: 'Esa pista dura más de 12 minutos. Recortala y probá de nuevo.', corta: 'Ese audio es demasiado corto.', silencio: 'No encontré notas en ese audio. ¿Se escucha bien la música?' };
+async function render(buf, rate, sr) { const o = new OfflineAudioContext(1, Math.ceil(buf.duration / rate * sr), sr), n = o.createBufferSource(); n.buffer = buf; n.playbackRate.value = rate; n.connect(o.destination); n.start(); return (await o.startRendering()).getChannelData(0); }
+// De un audio a notas con pulso y compás. Devuelve null si se canceló o falló.
+async function study(ab, what, fail) {
+  const me = job = { stop: null, off: false }; let wake = null; const tired = fell() >= 2; $('bt').textContent = 'Escuchando la canción'; busy(0, 'Abriendo el audio…'); $('busy').showModal(); navigator.wakeLock?.request('screen').then(w => job === me ? wake = w : w.release()).catch(() => {});
+  try {
+    let buf = await new Promise((ok, no) => { const p = audio().decodeAudioData(ab.slice(0), ok, no); p?.catch?.(no); }).catch(() => { throw new Error('formato'); });
+    if (me.off) return null; const dur = buf.duration; if (dur > 720) throw new Error('larga'); if (dur < 1) throw new Error('corta');
+    const sr = what === 'piano' ? 44100 : 22050; let x = await render(buf, 1, sr), rate = 1; busy(0, 'Afinando el oído…'); await new Promise(r => setTimeout(r, 30));
+    const { cents } = tuning(x, sr); if (Math.abs(cents) > 7) { rate = 2 ** (-cents / 1200); x = await render(buf, rate, sr); } // lleva la grabación a La = 440
+    buf = null; if (me.off) return null; let t0 = performance.now(), notes = null, engine = 'simple';
+    const step = p => { const s = (performance.now() - t0) / 1000, left = s / p - s, u = left > 90 ? `${Math.round(left / 60)} minutos` : `${Math.ceil(left / 5) * 5} segundos`; busy(p, p < .03 ? 'Buscando notas…' : `Buscando notas: ${Math.round(p * 100)}%${left > 3 ? `, faltan unos ${u}` : ''}`); };
+    if (what === 'piano' && !tired) {
+      const phone = /iPhone|iPad|Android/.test(navigator.userAgent) || navigator.maxTouchPoints > 1, crew = phone ? 1 : Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 2) >> 1));
+      try {
+        fell(fell() + 1);
+        notes = await hearPiano(x, baseUrl, me, crew, { load: p => { $('bt').textContent = 'Bajando el oído para piano'; busy(p, `Es una sola vez: ${Math.round(p * 52)} de 52 MB`); }, ready: () => { t0 = performance.now(); $('bt').textContent = 'Escuchando la canción'; busy(0, 'Buscando notas. Dejá esta página abierta…'); }, step });
+        engine = 'piano';
+      } catch (e) { if (me.off) return null; if (e.message === 'red') throw e; console.warn('oído de piano:', e.message); }
+    }
+    if (!notes) { $('bt').textContent = 'Escuchando la canción'; if (sr !== 22050) { const y = new Float32Array(x.length >> 1); for (let i = 0; i < y.length; i++) { const j = i * 2; y[i] = .5 * x[j] + .25 * ((x[j - 1] || 0) + (x[j + 1] || 0)); } x = y; } t0 = performance.now(); busy(0, 'Buscando notas…'); notes = await transcribe(x, me, step); }
+    if (me.off) return null; if (rate !== 1) for (const n of notes) { n.t *= rate; n.d *= rate; } if (notes.length < 4) throw new Error('silencio');
+    const sure = notes.filter(n => n.q >= .6), beats = A.findBeats(sure, dur), bar = A.findBar(sure, beats), shift = A.findShift(sure, beats, bar);
+    return { tracks: [{ name: 'Audio', inst: engine === 'piano' ? 'piano' : 'mix', notes }], beats, bar, meter: [bar / 4, 4], shift, duration: dur, engine, weak: what === 'piano' && engine !== 'piano' };
+  } catch (e) {
+    if (!me.off) fail(e.message === 'red' ? 'No pude bajar el oído para piano. Revisá la conexión y probá de nuevo.' : FAIL[e.message] || 'Algo falló al buscar las notas. Cerrá otras pestañas y probá de nuevo.'); return null;
+  } finally { fell(tired ? 1 : 0); wake?.release().catch(() => {}); if (job === me) { job = null; $('busy').close(); } }
+}
+// Si el navegador cerró la página dos veces seguidas a mitad de camino (poca memoria), la próxima usa el oído liviano
+function fell(n) { try { if (n === undefined) return +localStorage.getItem('garua-cayo') || 0; localStorage.setItem('garua-cayo', n); } catch (e) { return 0; } }
+addEventListener('pagehide', () => { if (job) fell(0); });
+async function again(what) { // vuelve a buscar las notas de una canción ya guardada
+  $('set').close(); pause(); const old = song, s = await study(old.audio, what, toast); if (!s) return;
+  Object.assign(old, s, { opt: {} }); await done(old);
+}
+$('rep').onclick = () => again('piano'); $('reb').onclick = () => again('mix');
+async function done(s) { const ok = await saveSong(s); await list(); open(s); if (!ok) toast('Este navegador no me deja guardar: la canción va a estar solo hasta que cierres la página.', 7000); else if (s.weak) toast('El oído preciso no entró en la memoria de este teléfono, así que usé uno más simple. Cerrá otras pestañas y pedí “Volver a escuchar” en Ajustes.', 9000); else if (s.kind === 'audio') toast('Listo: están todas las notas que encontré. Si es mucho para tocar, bajá la dificultad en Ajustes.', 6000); }
 $('bx').onclick = () => { if (job) { job.off = true; job.stop?.(); job = null; } $('busy').close(); };
 $('busy').oncancel = $('recd').oncancel = e => e.preventDefault();
 
@@ -214,7 +242,7 @@ $('vs').value = prefs.vs; $('vp').value = prefs.vp; const vols = () => { player.
 $('metro').onchange = e => player.metro = e.target.checked;
 function pulse() { $('pulse').textContent = `Detecté ${Math.round(info.bpm)} pulsos por minuto. Si la partitura sale muy apretada o muy vacía, corregilo acá.`; }
 $('opt').onclick = () => {
-  $('fhand').hidden = prefs.inst !== 'piano'; $('fstyle').hidden = prefs.inst !== 'guitar'; $('own').hidden = song.kind === 'demo'; $('exp').parentElement; $('nm').value = song.title; $('vsl').textContent = song.audio ? 'Volumen de la canción' : 'Volumen del acompañamiento';
+  $('fhand').hidden = prefs.inst !== 'piano'; $('fstyle').hidden = prefs.inst !== 'guitar'; $('own').hidden = song.kind === 'demo'; $('redo').hidden = !song.audio; $('exp').parentElement; $('nm').value = song.title; $('vsl').textContent = song.audio ? 'Volumen de la canción' : 'Volumen del acompañamiento';
   $('fsrc').hidden = song.tracks.length < 2; $('src').textContent = ''; $('src').append(new Option('Automática', '')); song.tracks.forEach((t, i) => $('src').append(new Option(`${t.name || 'Pista ' + (i + 1)} (${t.notes.length} notas)`, i))); $('src').value = song.opt?.src?.[prefs.inst] ?? '';
   uMeter(); uHand(); uLevel(); pulse(); $('set').showModal();
 };

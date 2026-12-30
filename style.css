@@ -18,6 +18,7 @@ h1{font-size:clamp(40px,9vw,60px);color:var(--ink)}
 .start{padding:22px 20px 6px}
 .start p:first-child{font-size:20px;line-height:1.35;margin:0 0 16px;max-width:36ch}
 .two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:10px}
+.ask{margin:0 0 14px}.ask>span{display:block;font-weight:700;margin-bottom:6px}.ask .seg{max-width:420px}.ask .seg button{min-height:44px;font-size:16px}
 .big{display:flex;align-items:center;justify-content:center;gap:10px;min-height:58px;font-size:17px;background:var(--coral);color:var(--bg)}
 .big.alt{background:var(--ice)}
 .msg{margin:12px 0 0;color:var(--lamp)}.msg:empty{display:none}
