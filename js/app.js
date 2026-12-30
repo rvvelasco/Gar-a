@@ -2,7 +2,7 @@ import { demos } from './demos.js';
 import * as A from './arrange.js';
 import { keyLabel, noteName } from './theory.js';
 import { readMidi, writeMidi, writeXml } from './midi.js';
-import { audio, baseUrl, loadSound, play as ping, session, Player, Mic, hears, guess } from './audio.js';
+import { audio, decode, baseUrl, loadSound, play as ping, session, Player, Mic, hears, guess } from './audio.js';
 import { Stage } from './stage.js';
 import { Score } from './score.js';
 import { hearPiano } from './listen.js';
@@ -12,8 +12,9 @@ const $ = i => document.getElementById(i), fmt = s => { s = Math.max(0, Math.flo
 const INST = { piano: 'Piano', guitar: 'Guitarra', bass: 'Bajo' };
 
 /* ---------- lo guardado ---------- */
-const prefs = Object.assign({ inst: 'piano', level: 3, what: 'piano', style: 'punteo', names: 'lat', mode: 'ver', view: 'notas', vs: 80, vp: 70 }, (() => { try { return JSON.parse(localStorage.getItem('garua')) || {}; } catch (e) { return {}; } })());
-if (!prefs.v) { prefs.v = 2; prefs.level = 3; } // antes arrancaba en Media, que esconde notas
+const prefs = Object.assign({ inst: 'piano', level: 3, what: 'piano', style: 'punteo', names: 'lat', mode: 'ver', view: 'notas', vs: 55, vp: 90 }, (() => { try { return JSON.parse(localStorage.getItem('garua')) || {}; } catch (e) { return {}; } })());
+if (!prefs.v) { prefs.v = 2; prefs.level = 3; }
+if (prefs.v < 3) { prefs.v = 3; prefs.vs = 55; prefs.vp = 90; } // antes arrancaba en Media, que esconde notas
 const savePrefs = () => { try { localStorage.setItem('garua', JSON.stringify(prefs)); } catch (e) { /* sin almacenamiento */ } };
 const mem = new Map();
 const idb = new Promise(ok => { try { const r = indexedDB.open('garua', 1); r.onupgradeneeded = () => r.result.createObjectStore('songs', { keyPath: 'id' }); r.onsuccess = () => ok(r.result); r.onerror = r.onblocked = () => ok(null); } catch (e) { ok(null); } });
@@ -60,7 +61,7 @@ function rebuild(load) {
   for (let u = off; u < end; u += song.bar) { bars.push(A.unitTime(song.beats, u)); for (let k = 0; k < song.bar; k += beat) clicks.push({ t: A.unitTime(song.beats, u + k), strong: !k }); }
   player.clicks = clicks; if (load) player.load(song, part); else { player.hits.clear(); player.setPart(part); }
   mineSet = player.hand === 'both' || part.inst !== 'piano' ? null : new Set(player.mine);
-  player.hush(); player.sched = player.t; stage.set({ part, chords: info.chords, key: info.key, bars });
+  if (player.playing) player.roll(); else player.sched = player.t; stage.set({ part, chords: info.chords, key: info.key, bars });
   $('sub').textContent = `${keyLabel(info.key, prefs.names !== 'abc')} · ${Math.round(info.bpm)} pulsos por minuto`;
   sheet = null; if (prefs.view === 'partitura') drawSheet();
   if (!part.notes.length) toast('No encontré notas para este instrumento. Probá con otra dificultad.');
@@ -74,8 +75,9 @@ const uInst = seg('inst', () => prefs.inst, v => { const p = player.playing; if 
 seg('view', () => prefs.view, v => { prefs.view = v; savePrefs(); view(); });
 player.mode = prefs.mode;
 const uMode = seg('mode', () => player.mode, v => {
-  player.setMode(v); prefs.mode = v; savePrefs(); icon();
-  if (v !== 'ver') listen(); if (v === 'tocar' && song?.audio) toast('Conviene usar auriculares, así el micrófono escucha tu instrumento y no la canción.');
+  Promise.resolve(player.setMode(v)).then(icon); prefs.mode = v; savePrefs(); icon();
+  if (v !== 'ver') listen(); else if (mic.stream) { mic.close(); micUI(); } // con el micrófono abierto el iPhone baja el volumen
+  if (v === 'tocar' && song?.audio) toast('Conviene usar auriculares, así el micrófono escucha tu instrumento y no la canción.');
 });
 const uLevel = seg('level', () => prefs.level, v => { prefs.level = +v; savePrefs(); rebuild(); });
 seg('style', () => prefs.style, v => { prefs.style = v; savePrefs(); rebuild(); });
@@ -87,9 +89,9 @@ const keep = () => { if (song.kind !== 'demo') saveSong(song); };
 
 const icon = () => { $('gop').setAttribute('d', player.playing ? 'M7 4h3.5v16H7zM13.5 4H17v16h-3.5z' : 'M7 4l13 8-13 8z'); $('go').setAttribute('aria-label', player.playing ? 'Pausar' : 'Reproducir'); };
 const pause = () => { player.stop(); icon(); };
-async function go() { if (!song) return; if (player.playing) return pause(); if (player.t <= player.lead() + .05) player.hits.clear(); await player.start(); icon(); }
+async function go() { if (!song) return; if (player.playing) return pause(); if (player.t <= player.lead() + .05) player.hits.clear(); $('go').classList.add('load'); const p = player.start(); await p; $('go').classList.remove('load'); icon(); }
 $('go').onclick = go;
-player.on.error = () => toast('El navegador frenó el audio. Tocá reproducir otra vez.');
+player.on.error = () => { icon(); toast('El teléfono frenó el audio. Tocá reproducir otra vez.'); };
 player.on.hit = n => { stage.burst(n); navigator.vibrate?.(8); };
 player.on.end = () => {
   icon(); if (player.mode === 'ver') return; const v = [...player.hits.values()], ok = v.filter(Boolean).length; if (!v.length) return;
@@ -146,7 +148,7 @@ function frame(now) {
   if (!song) { if ($('home').scrollTop < 700) { if (!calm.matches) rain.t = (rain.t + dt * .8) % rain.dur; rain.draw(rain.t, dt, { preview: true, playing: !calm.matches }); } return; }
   hear(now); player.tick();
   const w = player.waiting ? player.gates[player.gi]?.notes : null;
-  if (prefs.view === 'notas') stage.draw(player.t, dt, { hits: player.hits, mine: mineSet, loop: player.loop, playing: player.playing && !player.waiting, wait: w }); else score.follow(player.t, player.playing);
+  if (prefs.view === 'notas') stage.draw(player.heard, dt, { hits: player.hits, mine: mineSet, loop: player.loop, playing: player.playing && !player.waiting, wait: w }); else score.follow(player.heard, player.playing);
   if (w) { const k = w[0].t + '/' + w.length; if ($('wait').dataset.k !== k) { $('wait').dataset.k = k; $('waitn').textContent = 'Tocá ' + (w[0].chord && w.length > 3 ? 'el acorde' : [...new Set(w.map(n => noteName(n.p, info.key, prefs.names !== 'abc')))].join(' + ')); } }
   $('wait').hidden = !w; if (!drag) $('pos').value = Math.max(0, player.t / song.duration * 1000); $('t0').textContent = fmt(player.t);
 }
@@ -174,7 +176,7 @@ async function render(buf, rate, sr) { const o = new OfflineAudioContext(1, Math
 async function study(ab, what, fail) {
   const me = job = { stop: null, off: false }; let wake = null; const tired = fell() >= 2; $('bt').textContent = 'Escuchando la canción'; busy(0, 'Abriendo el audio…'); $('busy').showModal(); navigator.wakeLock?.request('screen').then(w => job === me ? wake = w : w.release()).catch(() => {});
   try {
-    let buf = await new Promise((ok, no) => { const p = audio().decodeAudioData(ab.slice(0), ok, no); p?.catch?.(no); }).catch(() => { throw new Error('formato'); });
+    let buf = await decode(ab).catch(() => { throw new Error('formato'); });
     if (me.off) return null; const dur = buf.duration; if (dur > 720) throw new Error('larga'); if (dur < 1) throw new Error('corta');
     const sr = what === 'piano' ? 44100 : 22050; let x = await render(buf, 1, sr), rate = 1; busy(0, 'Afinando el oído…'); await new Promise(r => setTimeout(r, 30));
     const { cents } = tuning(x, sr); if (Math.abs(cents) > 7) { rate = 2 ** (-cents / 1200); x = await render(buf, rate, sr); } // lleva la grabación a La = 440

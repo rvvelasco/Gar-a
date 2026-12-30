@@ -3,14 +3,30 @@ let ctx = null, master = null, man = null;
 const bufs = {}, jobs = {}, base = new URL('..', import.meta.url).href;
 export const baseUrl = base;
 
+function build() {
+  ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
+  master = ctx.createDynamicsCompressor(); master.threshold.value = -12; master.ratio.value = 8; master.connect(ctx.destination);
+}
 export function audio() {
-  if (!ctx) {
-    ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
-    master = ctx.createDynamicsCompressor(); master.threshold.value = -14; master.ratio.value = 4; master.connect(ctx.destination);
-  }
+  if (!ctx || ctx.state === 'closed') build();
   if (ctx.state !== 'running') ctx.resume().catch(() => {});
   return ctx;
 }
+// iOS puede dejar el audio "interrumpido" (pantalla apagada, llamada, mucha espera): si el reloj no avanza, arma otro
+const moves = async ms => { const c = ctx, a = c.currentTime, end = performance.now() + ms; while (performance.now() < end) { await new Promise(r => setTimeout(r, 25)); if (c.state === 'running' && c.currentTime > a) return true; } return false; };
+export async function wake() {
+  audio(); quiet(); if (await moves(500)) return true;
+  const old = ctx; build(); old.close().catch(() => {}); ctx.resume().catch(() => {}); return moves(1200);
+}
+// En iPhone sin audioSession, un audio mudo en bucle evita que la llave de silencio apague los sonidos
+let mute = null;
+function quiet() {
+  if (navigator.audioSession || mute || !/iPhone|iPad/.test(navigator.userAgent)) return;
+  const b = new Uint8Array(44 + 8000).fill(128), v = new DataView(b.buffer), w = (o, t) => [...t].forEach((c, i) => b[o + i] = c.charCodeAt(0));
+  w(0, 'RIFF'); v.setUint32(4, 8036, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, 8000, true); v.setUint32(28, 8000, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true); w(36, 'data'); v.setUint32(40, 8000, true);
+  mute = new Audio(URL.createObjectURL(new Blob([b], { type: 'audio/wav' }))); mute.loop = true; mute.playsInline = true; mute.play().catch(() => { mute = null; });
+}
+export const decode = ab => new Promise((ok, no) => { const p = audio().decodeAudioData(ab.slice(0), ok, no); p?.catch?.(no); });
 export const session = type => { try { if (navigator.audioSession) navigator.audioSession.type = type; } catch (e) { /* solo Safari */ } };
 
 export function loadSound(inst) {
@@ -28,7 +44,7 @@ export function play(inst, p, when, dur, vel, vol = 1) {
   const s = bufs[inst === 'other' ? 'piano' : inst]; if (!s || !s.buf || vol <= 0) return;
   const k = Math.max(0, Math.min(s.count - 1, Math.round((p - s.first) / s.step))), src = ctx.createBufferSource(), g = ctx.createGain();
   src.buffer = s.buf; src.playbackRate.value = 2 ** ((p - s.first - k * s.step) / 12);
-  const t = Math.max(when, ctx.currentTime), len = Math.min(dur + .05, s.dur - .1), a = (.25 + vel * .75) * vol * .9;
+  const t = Math.max(when, ctx.currentTime), len = Math.min(dur + .05, s.dur - .1), a = (.25 + vel * .75) * vol * 1.6;
   g.gain.setValueAtTime(a, t); g.gain.setValueAtTime(a, t + len); g.gain.exponentialRampToValueAtTime(.001, t + len + .18);
   src.connect(g).connect(master); src.start(t, s.start + s.lag + k * s.slot, len + .25);
   live.add(src); src.onended = () => live.delete(src);
@@ -40,20 +56,42 @@ export function click(when, strong, vol) {
   o.connect(g).connect(master); o.start(when); o.stop(when + .06); live.add(o); o.onended = () => live.delete(o);
 }
 
+/* ---------- la canción original ---------- */
+// Suena por el mismo reloj que las notas. A otra velocidad se arma con pedacitos superpuestos, para no cambiar el tono.
+const LEN = .09, HOP = LEN / 2, BELL = Float32Array.from({ length: 65 }, (_, i) => .5 - .5 * Math.cos(2 * Math.PI * i / 64));
+class Tape {
+  constructor(buf) { this.buf = buf; this.set = new Set(); this.on = false; let e = 0, n = 0; const x = buf.getChannelData(0); for (let i = 0; i < x.length; i += 97, n++) e += x[i] * x[i]; this.k = Math.max(.4, Math.min(6, .1 / (Math.sqrt(e / n) + 1e-4))); } // nivela el volumen de cada grabación
+  low() { if (this.lo) return; const x = this.buf.getChannelData(0), n = x.length >> 2, y = this.lo = new Float32Array(n); for (let i = 0; i < n; i++) y[i] = x[i * 4] + x[i * 4 + 1] + x[i * 4 + 2] + x[i * 4 + 3]; this.sr = this.buf.sampleRate / 4; }
+  start(t, when, rate, vol) {
+    this.stop(); this.on = true; this.rate = rate; this.gain = ctx.createGain(); this.gain.gain.value = vol * this.k; this.gain.connect(master);
+    if (rate !== 1) { this.low(); this.t = t; this.w = when; this.prev = null; return; }
+    const s = ctx.createBufferSource(); s.buffer = this.buf; s.connect(this.gain); s.start(when, Math.max(0, t)); this.set.add(s);
+  }
+  feed(now) {
+    if (!this.on || this.rate === 1) return;
+    while (this.w < now + .3 && this.t < this.buf.duration) {
+      const mid = this.t - LEN / 2 * (1 - this.rate); let at = mid; if (this.prev !== null) { // busca el empalme que mejor continúa la onda
+        const y = this.lo, a = Math.round((this.prev + HOP) * this.sr), c = Math.round(mid * this.sr), R = Math.round(.012 * this.sr), M = Math.round(HOP * this.sr); let best = -Infinity;
+        for (let d = -R; d <= R; d++) { let k = 0; const o = c + d; if (o < 0) continue; for (let i = 0; i < M; i += 2) k += (y[a + i] || 0) * (y[o + i] || 0); if (k > best) { best = k; at = o / this.sr; } }
+      }
+      const w = Math.max(this.w, now), s = ctx.createBufferSource(), g = ctx.createGain(); s.buffer = this.buf; g.gain.value = 0; g.gain.setValueCurveAtTime(BELL, w, LEN); s.connect(g).connect(this.gain); s.start(w, Math.max(0, at), LEN); this.set.add(s); s.onended = () => this.set.delete(s);
+      this.prev = at; this.w += HOP; this.t += HOP * this.rate;
+    }
+  }
+  vol(v) { if (this.gain) this.gain.gain.value = v * this.k; }
+  stop() { this.on = false; for (const s of this.set) try { s.stop(); } catch (e) { /* ya terminó */ } this.set.clear(); this.gain?.disconnect(); this.gain = null; }
+}
+
 /* ---------- reproductor ---------- */
 export class Player {
   constructor() {
     Object.assign(this, { t: 0, rate: 1, playing: false, mode: 'ver', hand: 'both', loop: null, vol: { song: .8, part: .7 }, metro: false, gi: 0, waiting: false, on: {}, hits: new Map() });
-    this.el = new Audio(); this.el.preload = 'auto'; this.el.playsInline = true;
+    this.tape = null; this.a0 = 0; this.t0 = 0;
   }
   load(song, part) {
-    const same = this.song === song; this.stop();
-    this.song = song; this.setPart(part);
-    if (!same) {
-      this.loop = null; this.t = this.lead();
-      if (this.url) URL.revokeObjectURL(this.url); this.url = null;
-      if (song.audio) { this.url = URL.createObjectURL(new Blob([song.audio], { type: song.audioType || 'audio/mpeg' })); this.el.src = this.url; } else this.el.removeAttribute('src');
-    }
+    const same = this.song === song; this.stop(); this.song = song; this.setPart(part); if (same) return;
+    this.loop = null; this.t = this.lead(); this.tape = null; const me = this.ready = !song.audio ? Promise.resolve() : decode(song.audio).then(b => { if (this.ready === me) this.tape = new Tape(b); });
+    me.catch(() => {});
   }
   lead() { return this.song.audio ? 0 : -1.2; }
   setPart(part) {
@@ -64,53 +102,56 @@ export class Player {
     this.gates = g; this.resetGates();
   }
   resetGates() { this.gi = this.gates.findIndex(g => g.t >= this.t - .03); if (this.gi < 0) this.gi = this.gates.length; this.waiting = false; this.gotT = null; this.got = new Set(); this.passT = performance.now(); }
-  get useEl() { return !!this.song.audio && this.mode !== 'esperar'; }
+  get useTape() { return !!this.tape && this.mode !== 'esperar'; }
+  // Lo que se está oyendo ahora: el sonido sale un poco después de que se programa (mucho más por Bluetooth)
+  get heard() { return !this.playing || this.mode === 'esperar' ? this.t : this.t - Math.min(.4, ctx.outputLatency || ctx.baseLatency || 0) * this.rate; }
+  pin(when) { this.a0 = when ?? ctx.currentTime; this.t0 = this.t; } // ata el tiempo de la canción al reloj del audio
+  roll() { // arranca todo junto desde this.t
+    hush(); this.tape?.stop(); const w = ctx.currentTime + .08; this.pin(w); this.sched = this.t - .001;
+    if (this.useTape) this.tape.start(this.t, w, this.rate, this.vol.song);
+  }
   async start() {
-    audio(); this.playing = true; this.hush();
-    if (this.t >= this.song.duration - .05) this.seek(this.loop ? this.loop[0] : this.lead());
-    this.last = ctx.currentTime; this.sched = this.t - .001; this.resetGates();
-    if (this.useEl) {
-      const e = this.el;
-      if (!this.gain) { try { this.gain = ctx.createGain(); ctx.createMediaElementSource(e).connect(this.gain).connect(ctx.destination); } catch (x) { this.gain = null; } }
-      e.preservesPitch = e.webkitPreservesPitch = true; e.playbackRate = this.rate; this.setVol(); e.currentTime = Math.max(0, this.t);
-      try { await e.play(); } catch (x) { this.playing = false; this.on.error?.(); }
-    }
+    const id = this.run = {}, ok = await wake(); let bad = !ok; try { await this.ready; } catch (e) { bad = true; }
+    if (this.run !== id) return; if (bad) { this.run = null; this.on.error?.(); return; }
+    if (this.t >= this.song.duration - .05) this.t = this.loop ? this.loop[0] : this.lead();
+    this.playing = true; this.resetGates(); this.clock = ctx; this.roll();
   }
-  setVol() { if (this.gain) this.gain.gain.value = this.vol.song; else this.el.volume = this.vol.song; }
+  setVol() { this.tape?.vol(this.vol.song); }
   hush() { hush(); }
-  stop() { this.playing = false; this.waiting = false; this.el.pause(); hush(); }
+  stop() { this.run = null; this.playing = false; this.waiting = false; this.tape?.stop(); hush(); }
   seek(t) {
-    this.t = Math.max(this.lead(), Math.min(this.song.duration, t)); hush(); this.sched = this.t - .001; this.resetGates();
+    this.t = Math.max(this.lead(), Math.min(this.song.duration, t)); this.resetGates();
     for (const [n] of this.hits) if (n.t >= this.t) this.hits.delete(n);
-    if (this.useEl) this.el.currentTime = Math.max(0, this.t);
+    if (this.playing) this.roll(); else { hush(); this.sched = this.t - .001; }
   }
-  setRate(r) { this.rate = r; if (this.useEl) this.el.playbackRate = r; hush(); this.sched = this.t; }
-  setMode(m) { const p = this.playing; this.stop(); this.mode = m; this.hits.clear(); this.resetGates(); if (p) this.start(); }
+  setRate(r) { this.rate = r; if (this.playing) this.roll(); }
+  setMode(m) { const p = this.playing; this.stop(); this.mode = m; this.hits.clear(); this.resetGates(); if (p) return this.start(); }
   tick() {
     if (!this.playing) return;
-    const now = ctx.currentTime, dt = Math.min(.1, now - this.last); this.last = now;
-    let t = this.t + dt * this.rate;
-    if (this.useEl) {
-      if (this.el.ended) { t = this.song.duration; }
-      else { const d = this.el.currentTime - t; t = Math.abs(d) > .12 ? this.el.currentTime : t + d * .08; }
+    if (ctx !== this.clock || ctx.state !== 'running') { // un corte corto (abrir el micrófono) solo pausa el reloj
+      const n = performance.now(); this.cut ??= n; ctx.resume().catch(() => {}); if (n - this.cut > 2000 || ctx !== this.clock) { this.cut = null; this.stop(); this.on.error?.(); } return;
     }
+    this.cut = null;
+    const now = ctx.currentTime; let t = Math.max(this.t0, this.t0 + (now - this.a0) * this.rate);
     if (this.mode === 'esperar') {
       const g = this.gates[this.gi];
-      if (g && t >= g.t) { t = g.t; if (!this.waiting) { this.waiting = true; this.waitT = performance.now(); } }
-    } else if (this.mode === 'tocar') while (this.gates[this.gi] && t > this.gates[this.gi].t + .3 * Math.max(1, this.rate)) { this.gates[this.gi].notes.forEach(n => this.hits.has(n) || this.hits.set(n, false)); this.next(); }
-    this.t = t; this.schedule(now);
+      if (g && t >= g.t) { this.t = t = g.t; this.pin(now); if (!this.waiting) { this.waiting = true; this.waitT = performance.now(); } }
+    }
+    this.t = t;
+    if (this.mode === 'tocar') { const h = this.heard; while (this.gates[this.gi] && h > this.gates[this.gi].t + .3 * Math.max(1, this.rate)) { this.gates[this.gi].notes.forEach(n => this.hits.has(n) || this.hits.set(n, false)); this.next(); } }
+    this.tape?.feed(now); this.schedule(now);
     if (this.loop && t >= this.loop[1]) this.seek(this.loop[0]);
     else if (t >= this.song.duration) { this.stop(); this.on.end?.(); }
   }
   schedule(now) {
-    let to = this.t + .14 * this.rate;
+    let to = this.t + .25 * this.rate;
     const g = this.mode === 'esperar' ? this.gates[this.gi] : null;
     if (g) to = Math.min(to, g.t - .002);
     if (this.loop) to = Math.min(to, this.loop[1]);
     if (to <= this.sched) return;
     const each = (list, f) => {
       let lo = 0, hi = list.length; while (lo < hi) { const m = (lo + hi) >> 1; list[m].t <= this.sched ? lo = m + 1 : hi = m; }
-      for (; lo < list.length && list[lo].t <= to; lo++) f(list[lo], now + (list[lo].t - this.t) / this.rate);
+      for (; lo < list.length && list[lo].t <= to; lo++) f(list[lo], this.a0 + (list[lo].t - this.t0) / this.rate);
     };
     const inst = this.part.inst, v = this.vol, d = n => n.d / this.rate;
     if (this.mode === 'ver') each(this.mine, (n, w) => play(inst, n.p, w, d(n), n.v, v.part));
@@ -124,7 +165,7 @@ export class Player {
   input(ps, { touch = false, fresh = 0 } = {}) {
     if (this.mode === 'ver' || !this.playing) return;
     const g = this.gates[this.gi]; if (!g) return;
-    const early = g.t - this.t; if (early > (this.mode === 'esperar' ? .12 : .15 * Math.max(1, this.rate))) return;
+    const early = g.t - this.heard; if (early > (this.mode === 'esperar' ? .12 : .15 * Math.max(1, this.rate))) return;
     const prev = this.gates[this.gi - 1], now = performance.now();
     for (const n of g.notes) {
       if (!ps.includes(n.p)) continue;
@@ -149,7 +190,10 @@ export class Mic {
     session('play-and-record');
     try { this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }); }
     catch (e) { session('playback'); throw e; }
-    const c = audio(); this.src = c.createMediaStreamSource(this.stream);
+    this.wire();
+  }
+  wire() {
+    const c = this.c = audio(); this.src = c.createMediaStreamSource(this.stream);
     this.an = c.createAnalyser(); this.an.fftSize = 16384; this.an.smoothingTimeConstant = 0; this.an.minDecibels = -120;
     this.fast = c.createAnalyser(); this.fast.fftSize = 2048;
     this.src.connect(this.an); this.src.connect(this.fast);
@@ -159,7 +203,7 @@ export class Mic {
   close() { this.stream?.getTracks().forEach(t => t.stop()); this.src?.disconnect(); this.stream = null; session('playback'); }
   // Devuelve los picos del espectro y actualiza nivel y ataques
   read() {
-    if (!this.stream) return null;
+    if (!this.stream) return null; if (this.c !== ctx) this.wire();
     this.fast.getFloatTimeDomainData(this.wave); let s = 0; for (const x of this.wave) s += x * x;
     const r = Math.sqrt(s / this.wave.length), now = performance.now(); this.level = r;
     if (r > .004 && r > this.slow * 1.45 && now - this.fresh > 90) this.fresh = now;
