@@ -66,6 +66,15 @@ export async function read(start) { // start: desde qué cuadro sigue cada tecla
   return it.map(([p, i, j], k) => ({ p, i, j, a: cl(o[k * 4]), b: cl(o[k * 4 + 1]), on: i > 0 || o[k * 4 + 2] > 0, off: j < T - 1 || o[k * 4 + 3] > 0, v: v[k] }));
 }
 
+// Atiende pedidos de a uno, igual dentro de un hilo o en la página
+export const serve = post => async ({ data: m }) => {
+  try {
+    if (m.init) { const o = m.init; m.init = null; await init(o); post({ ready: 1 }); }
+    else if (m.seg) { await look(m.seg); post({ seen: m.k }); }
+    else post({ items: await read(m.start), k: m.k });
+  } catch (e) { post({ error: String(e && e.message || e) }); }
+};
+
 /* ---------- unir ventanas ---------- */
 export class Join {
   constructor() { this.ev = Array.from({ length: KEYS }, () => []); this.start = new Int32Array(KEYS).fill(PAD); this.k = 0; }

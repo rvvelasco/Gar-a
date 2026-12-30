@@ -15,6 +15,7 @@ const INST = { piano: 'Piano', guitar: 'Guitarra', bass: 'Bajo' };
 const prefs = Object.assign({ inst: 'piano', level: 3, what: 'piano', style: 'punteo', names: 'lat', mode: 'ver', view: 'notas', vs: 55, vp: 90 }, (() => { try { return JSON.parse(localStorage.getItem('garua')) || {}; } catch (e) { return {}; } })());
 if (!prefs.v) { prefs.v = 2; prefs.level = 3; }
 if (prefs.v < 3) { prefs.v = 3; prefs.vs = 55; prefs.vp = 90; } // antes arrancaba en Media, que esconde notas
+if (prefs.v < 4) { prefs.v = 4; prefs.what = 'piano'; } // el oído nuevo también gana cuando hay banda
 const savePrefs = () => { try { localStorage.setItem('garua', JSON.stringify(prefs)); } catch (e) { /* sin almacenamiento */ } };
 const mem = new Map();
 const idb = new Promise(ok => { try { const r = indexedDB.open('garua', 1); r.onupgradeneeded = () => r.result.createObjectStore('songs', { keyPath: 'id' }); r.onsuccess = () => ok(r.result); r.onerror = r.onblocked = () => ok(null); } catch (e) { ok(null); } });
@@ -53,6 +54,7 @@ function open(s) {
   if (player.mode !== 'ver') listen();
 }
 function rebuild(load) {
+  $('fix').hidden = !song.audio || song.engine === 'piano' || song.what === 'mix'; $('fixt').textContent = song.weak ? 'El oído preciso no pudo con esta canción. El motivo está en Ajustes.' : 'Estas notas son del oído simple, poco preciso.'; $('fixb').textContent = song.weak ? 'Reintentar' : 'Mejorar';
   info = A.analyze(song); let last = null; for (const c of info.chords) { c.same = !!last && !c.empty && last.root === c.root && last.q === c.q; last = c.empty ? null : c; }
   loadSound(prefs.inst).catch(() => toast('No pude cargar los sonidos. Revisá la conexión.'));
   if (!song.audio) for (const i of new Set(song.tracks.map(t => t.inst === 'other' ? 'piano' : t.inst))) loadSound(i).catch(() => {});
@@ -180,20 +182,20 @@ async function study(ab, what, fail) {
     if (me.off) return null; const dur = buf.duration; if (dur > 720) throw new Error('larga'); if (dur < 1) throw new Error('corta');
     const sr = what === 'piano' ? 44100 : 22050; let x = await render(buf, 1, sr), rate = 1; busy(0, 'Afinando el oído…'); await new Promise(r => setTimeout(r, 30));
     const { cents } = tuning(x, sr); if (Math.abs(cents) > 7) { rate = 2 ** (-cents / 1200); x = await render(buf, rate, sr); } // lleva la grabación a La = 440
-    buf = null; if (me.off) return null; let t0 = performance.now(), notes = null, engine = 'simple';
+    buf = null; if (me.off) return null; let t0 = performance.now(), notes = null, engine = 'simple', why = what !== 'piano' ? 'elegiste sin piano' : tired ? 'la página se cerró dos veces por falta de memoria' : '';
     const step = p => { const s = (performance.now() - t0) / 1000, left = s / p - s, u = left > 90 ? `${Math.round(left / 60)} minutos` : `${Math.ceil(left / 5) * 5} segundos`; busy(p, p < .03 ? 'Buscando notas…' : `Buscando notas: ${Math.round(p * 100)}%${left > 3 ? `, faltan unos ${u}` : ''}`); };
     if (what === 'piano' && !tired) {
       const phone = /iPhone|iPad|Android/.test(navigator.userAgent) || navigator.maxTouchPoints > 1, crew = phone ? 1 : Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 2) >> 1));
       try {
         fell(fell() + 1);
-        notes = await hearPiano(x, baseUrl, me, crew, { load: p => { $('bt').textContent = 'Bajando el oído para piano'; busy(p, `Es una sola vez: ${Math.round(p * 52)} de 52 MB`); }, ready: () => { t0 = performance.now(); $('bt').textContent = 'Escuchando la canción'; busy(0, 'Buscando notas. Dejá esta página abierta…'); }, step });
-        engine = 'piano';
-      } catch (e) { if (me.off) return null; if (e.message === 'red') throw e; console.warn('oído de piano:', e.message); }
+        const r = await hearPiano(x, baseUrl, me, crew, { load: p => { $('bt').textContent = 'Bajando el oído para piano'; busy(p, `Es una sola vez: ${Math.round(p * 52)} de 52 MB`); }, ready: () => { t0 = performance.now(); $('bt').textContent = 'Escuchando la canción'; busy(0, 'Buscando notas. Dejá esta página abierta…'); }, step });
+        notes = r.notes; why = r.how; engine = 'piano';
+      } catch (e) { if (me.off) return null; if (e.message === 'red') throw e; why = e.message; }
     }
     if (!notes) { $('bt').textContent = 'Escuchando la canción'; if (sr !== 22050) { const y = new Float32Array(x.length >> 1); for (let i = 0; i < y.length; i++) { const j = i * 2; y[i] = .5 * x[j] + .25 * ((x[j - 1] || 0) + (x[j + 1] || 0)); } x = y; } t0 = performance.now(); busy(0, 'Buscando notas…'); notes = await transcribe(x, me, step); }
     if (me.off) return null; if (rate !== 1) for (const n of notes) { n.t *= rate; n.d *= rate; } if (notes.length < 4) throw new Error('silencio');
     const sure = notes.filter(n => n.q >= .6), beats = A.findBeats(sure, dur), bar = A.findBar(sure, beats), shift = A.findShift(sure, beats, bar);
-    return { tracks: [{ name: 'Audio', inst: engine === 'piano' ? 'piano' : 'mix', notes }], beats, bar, meter: [bar / 4, 4], shift, duration: dur, engine, weak: what === 'piano' && engine !== 'piano' };
+    return { tracks: [{ name: 'Audio', inst: engine === 'piano' ? 'piano' : 'mix', notes }], beats, bar, meter: [bar / 4, 4], shift, duration: dur, engine, why, what, took: Math.round((performance.now() - t0) / 1000), weak: what === 'piano' && engine !== 'piano' };
   } catch (e) {
     if (!me.off) fail(e.message === 'red' ? 'No pude bajar el oído para piano. Revisá la conexión y probá de nuevo.' : FAIL[e.message] || 'Algo falló al buscar las notas. Cerrá otras pestañas y probá de nuevo.'); return null;
   } finally { fell(tired ? 1 : 0); wake?.release().catch(() => {}); if (job === me) { job = null; $('busy').close(); } }
@@ -205,8 +207,8 @@ async function again(what) { // vuelve a buscar las notas de una canción ya gua
   $('set').close(); pause(); const old = song, s = await study(old.audio, what, toast); if (!s) return;
   Object.assign(old, s, { opt: {} }); await done(old);
 }
-$('rep').onclick = () => again('piano'); $('reb').onclick = () => again('mix');
-async function done(s) { const ok = await saveSong(s); await list(); open(s); if (!ok) toast('Este navegador no me deja guardar: la canción va a estar solo hasta que cierres la página.', 7000); else if (s.weak) toast('El oído preciso no entró en la memoria de este teléfono, así que usé uno más simple. Cerrá otras pestañas y pedí “Volver a escuchar” en Ajustes.', 9000); else if (s.kind === 'audio') toast('Listo: están todas las notas que encontré. Si es mucho para tocar, bajá la dificultad en Ajustes.', 6000); }
+$('rep').onclick = $('fixb').onclick = () => again('piano'); $('reb').onclick = () => again('mix');
+async function done(s) { const ok = await saveSong(s); await list(); open(s); if (!ok) toast('Este navegador no me deja guardar: la canción va a estar solo hasta que cierres la página.', 7000); else if (s.engine === 'piano') toast('Listo: están todas las notas que encontré. Si es mucho para tocar, bajá la dificultad en Ajustes.', 6000); }
 $('bx').onclick = () => { if (job) { job.off = true; job.stop?.(); job = null; } $('busy').close(); };
 $('busy').oncancel = $('recd').oncancel = e => e.preventDefault();
 
@@ -244,7 +246,7 @@ $('vs').value = prefs.vs; $('vp').value = prefs.vp; const vols = () => { player.
 $('metro').onchange = e => player.metro = e.target.checked;
 function pulse() { $('pulse').textContent = `Detecté ${Math.round(info.bpm)} pulsos por minuto. Si la partitura sale muy apretada o muy vacía, corregilo acá.`; }
 $('opt').onclick = () => {
-  $('fhand').hidden = prefs.inst !== 'piano'; $('fstyle').hidden = prefs.inst !== 'guitar'; $('own').hidden = song.kind === 'demo'; $('redo').hidden = !song.audio; $('exp').parentElement; $('nm').value = song.title; $('vsl').textContent = song.audio ? 'Volumen de la canción' : 'Volumen del acompañamiento';
+  $('fhand').hidden = prefs.inst !== 'piano'; $('fstyle').hidden = prefs.inst !== 'guitar'; $('own').hidden = song.kind === 'demo'; $('redo').hidden = !song.audio; $('which').textContent = `${song.engine === 'piano' ? 'Escuchada con el oído preciso.' : 'Escuchada con el oído simple, que se equivoca bastante.'}${song.why ? ` Detalle: ${song.why}${song.took ? `, ${song.took} s` : ''}.` : ''}`; $('exp').parentElement; $('nm').value = song.title; $('vsl').textContent = song.audio ? 'Volumen de la canción' : 'Volumen del acompañamiento';
   $('fsrc').hidden = song.tracks.length < 2; $('src').textContent = ''; $('src').append(new Option('Automática', '')); song.tracks.forEach((t, i) => $('src').append(new Option(`${t.name || 'Pista ' + (i + 1)} (${t.notes.length} notas)`, i))); $('src').value = song.opt?.src?.[prefs.inst] ?? '';
   uMeter(); uHand(); uLevel(); pulse(); $('set').showModal();
 };
@@ -258,7 +260,7 @@ async function give(ext, data) {
   const filename = `${song.title.replace(/[\\/:*?"<>|]+/g, ' ')} - ${INST[part.inst]}.${ext}`;
   try { if (downloads) await downloads.save({ filename, data: new Blob([data]) }); else { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data])); a.download = filename; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5e3); } } catch (e) { $('set').close(); toast('No se guardó el archivo.'); }
 }
-$('xmid').onclick = () => give('mid', writeMidi(part.notes, song.beats));
+$('xmid').onclick = () => give('mid', writeMidi(part.notes, song.beats, `Garua v4 oido=${song.engine || 'primera version'} ${song.why || ''} ${song.took || 0}s nivel=${prefs.level}`));
 $('xxml').onclick = () => give('musicxml', writeXml(song.title, A.buildSheet(song, info, part), part.inst, info.bpm));
 if (window.claude?.use) window.claude.use('downloads').then(d => downloads = d).catch(() => {});
 

@@ -15,7 +15,7 @@
   <canvas id="rain" aria-label="Notas cayendo sobre un teclado"></canvas>
   <div class="start">
     <p>Traé una canción y la convierto en notas para piano, guitarra o bajo.</p>
-    <div class="f ask"><span>¿Qué suena en la canción?</span><div class="seg" id="what" role="group" aria-label="Qué suena en la canción"><button data-v="piano">Solo piano</button><button data-v="mix">Otros instrumentos</button></div></div>
+    <div class="f ask"><span>¿La canción tiene piano?</span><div class="seg" id="what" role="group" aria-label="La canción tiene piano"><button data-v="piano">Sí, solo o con banda</button><button data-v="mix">No tiene piano</button></div></div>
     <div class="two">
       <button class="big" id="up"><svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M4 20h16"/></svg>Subir audio o MIDI</button>
       <button class="big alt" id="rec"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>Escuchar con el micrófono</button>
@@ -39,6 +39,7 @@
   </div>
   <div class="stage"><canvas id="cv"></canvas><div id="score" hidden></div>
     <div id="ear" role="img" aria-label="Afinador" hidden><span id="earn">–</span><i><b id="needle"></b></i></div>
+    <div id="fix" hidden><span id="fixt"></span><button id="fixb">Mejorar</button></div>
     <div id="toast" role="status" hidden></div></div>
   <footer>
     <div class="time"><span id="t0">0:00</span><div class="track"><div id="loopb" hidden></div><input type="range" id="pos" min="0" max="1000" value="0" aria-label="Posición"></div><span id="t1">0:00</span><div id="wait" hidden><span id="waitn"></span><button id="skip">Saltar</button></div></div>
@@ -66,7 +67,7 @@
   <div class="btns"><button id="half">Mitad de velocidad</button><button id="dbl">Doble de velocidad</button><button id="shift">Correr el compás un tiempo</button></div>
   <div class="f"><span>Compás</span><div class="seg" id="meter"><button data-v="4/4">4/4</button><button data-v="3/4">3/4</button><button data-v="6/8">6/8</button><button data-v="2/4">2/4</button></div></div>
   <h3>Llevarte la partitura</h3><div class="btns" id="exp"><button id="xmid">Guardar MIDI</button><button id="xxml">Guardar MusicXML</button></div><p class="fine">El MusicXML se abre en MuseScore, que es gratis, para corregir o imprimir.</p>
-  <div id="own"><h3>Esta canción</h3><label class="f"><span>Nombre</span><input id="nm" maxlength="80" autocomplete="off"></label><div id="redo"><p class="fine">¿Las notas no coinciden? Volvé a escucharla eligiendo qué suena.</p><div class="btns"><button id="rep">Volver a escuchar: solo piano</button><button id="reb">Volver a escuchar: otros instrumentos</button></div></div><div class="btns"><button id="del" class="danger">Borrar canción</button></div></div>
+  <div id="own"><h3>Esta canción</h3><label class="f"><span>Nombre</span><input id="nm" maxlength="80" autocomplete="off"></label><div id="redo"><p class="fine" id="which"></p><div class="btns"><button id="rep">Volver a escuchar: tiene piano</button><button id="reb">Volver a escuchar: sin piano</button></div></div><div class="btns"><button id="del" class="danger">Borrar canción</button></div></div>
 </dialog>
 <dialog id="end"><h2 id="eh"></h2><p id="ep"></p><div class="two"><button id="ex">Cerrar</button><button id="er" class="pri">Otra vez</button></div></dialog>
 <script src="vendor/vexflow.js"></script>

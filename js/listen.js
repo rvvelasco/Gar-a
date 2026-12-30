@@ -1,5 +1,5 @@
 // Reparte la canción entre varios oídos que trabajan a la vez y junta las notas en orden
-import { SR, HOP, WIN, STEP, PAD, SEG, Join } from './ear.js';
+import { SR, HOP, WIN, STEP, PAD, SEG, Join, serve } from './ear.js';
 
 const FILES = [['vendor/ort.wasm', 14.85], ['model/piano/main.bin', 32.29], ['model/piano/score.bin', 2.28], ['model/piano/attr.bin', 2.79]], ALL = FILES.reduce((s, f) => s + f[1], 0), BOX = 'garua-oido-1';
 async function files(base, prog, me) { // se bajan una sola vez y quedan guardados
@@ -15,10 +15,24 @@ async function files(base, prog, me) { // se bajan una sola vez y quedan guardad
 }
 export const windowsIn = len => Math.ceil((Math.ceil(len / HOP) + 1 + PAD) / STEP);
 
-// x: audio mono a 44100. on: { load(0..1), ready(), step(0..1) }
+// Tres maneras de ponerlo a trabajar, de la mejor a la más compatible
+const HANDS = {
+  hilo: () => new Worker(new URL('./ear-worker.js', import.meta.url), { type: 'module' }),
+  blob: () => new Worker(URL.createObjectURL(new Blob([`import ${JSON.stringify(new URL('./ear-worker.js', import.meta.url).href)};`], { type: 'text/javascript' })), { type: 'module' }),
+  pagina: () => { const w = { terminate() { w.onmessage = () => {}; }, postMessage(m) { setTimeout(() => go({ data: m }), 60); } }, go = serve(m => w.onmessage({ data: m })); return w; } // traba la pantalla de a ratos, pero anda
+};
+// x: audio mono a 44100. on: { load(0..1), ready(), step(0..1) }. Si todo falla, el error cuenta qué pasó en cada intento.
 export async function hearPiano(x, base, me, crew, on) {
+  const log = [];
+  for (const [how, n] of [['hilo', crew], ...(crew > 1 ? [['hilo', 1]] : []), ['blob', 1], ['pagina', 1]]) {
+    try { return { notes: await attempt(x, base, me, n, on, HANDS[how]), how: [...log, `${how} x${n}`].join(' / ') }; }
+    catch (e) { if (me.off || e.message === 'red') throw e; log.push(`${how} x${n}: ${String(e.message).slice(0, 140)}`); }
+  }
+  throw new Error(log.join(' / '));
+}
+async function attempt(x, base, me, crew, on, make) {
   const [wasm, ...nets] = await files(base, on.load, me); if (me.off) throw new Error('off'); on.ready();
-  const N = windowsIn(x.length), join = new Join(), team = Array.from({ length: Math.min(crew, N) }, () => new Worker(new URL('./ear-worker.js', import.meta.url), { type: 'module' }));
+  const N = windowsIn(x.length), join = new Join(), team = Array.from({ length: Math.min(crew, N) }, make);
   try {
     return await new Promise((ok, no) => {
       me.stop = () => no(new Error('off')); let next = 0, turn = 0, seen = 0, clock = null; const wait = new Map();
@@ -27,7 +41,7 @@ export async function hearPiano(x, base, me, crew, on) {
       const give = w => { if (next < N) { const s = slice(next); w.postMessage({ k: next++, seg: s }, [s.buffer]); } };
       const pass = () => { const w = wait.get(turn); if (w) { wait.delete(turn); w.postMessage({ k: turn, start: join.start }); } };
       team.forEach((w, i) => {
-        w.onerror = e => { e.preventDefault?.(); no(new Error('hilo')); };
+        w.onerror = e => { e.preventDefault?.(); no(new Error(e.message || 'no arranca')); };
         w.onmessage = ({ data: m }) => {
           alive(); if (m.error) return no(new Error(m.error)); if (m.ready) return give(w);
           if (m.seen !== undefined) { wait.set(m.seen, w); on.step(++seen / N); return pass(); }

@@ -1,7 +1,7 @@
 # Garúa
 Convierte audio o MIDI en notas que caen, tablatura y partitura para piano, guitarra y bajo. Sin servidor ni compilación: es una carpeta estática que hay que servir por HTTPS para usar el micrófono.
 
-- `js/listen.js`, `js/ear.js`, `js/ear-worker.js`, `js/fft.js`: piano solo a notas (red Transkun en ONNX, con corrección de afinación)
+- `js/listen.js`, `js/ear.js`, `js/ear-worker.js`, `js/fft.js`: canciones con piano, solo o con banda, a notas (red Transkun en ONNX, con corrección de afinación)
 - `js/transcribe.js` y `js/worker.js`: otros instrumentos a notas (Basic Pitch), y plan B del piano
 - `js/arrange.js`: pulso, compás, manos, trastes, niveles, compases escritos
 - `js/audio.js`: sonidos, reloj, micrófono y detector de notas

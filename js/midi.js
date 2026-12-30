@@ -50,9 +50,9 @@ export function readMidi(buf) {
   return { tracks, beats, bar, meter: [n, m], shift: 0, duration: sec(last) };
 }
 
-export function writeMidi(notes, beats) {
+export function writeMidi(notes, beats, note = '') {
   // Cada negra dura lo que marca la grilla, así la partitura sigue alineada en otros programas
-  const D = 480, ev = [];
+  const D = 480, ev = [], txt = [...note.slice(0, 120)].map(c => c.charCodeAt(0) & 127); if (txt.length) ev.push([0, -1, [255, 1, txt.length, ...txt]]);
   const tick = t => { let lo = 0, hi = beats.length - 2; while (lo < hi) { const m = (lo + hi + 1) >> 1; beats[m] <= t ? lo = m : hi = m - 1; } return Math.max(0, Math.round((lo + (t - beats[lo]) / (beats[lo + 1] - beats[lo])) * D)); };
   for (let i = 0; i < beats.length - 1; i++) { const u = Math.round((beats[i + 1] - beats[i]) * 1e6); ev.push([i * D, 0, [255, 81, 3, u >> 16 & 255, u >> 8 & 255, u & 255]]); }
   for (const n of notes) {
